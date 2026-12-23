@@ -578,7 +578,7 @@
         cellphone_no: { pattern: /^639\d{9}$/, message: 'Must start with 639 and have 12 digits' },
         tin_no: { pattern: /^\d{3}-\d{3}-\d{3}-\d{5}$/, message: 'Invalid format. Use: 000-000-000-00000' },
         dti_no: { pattern: /^\d{4}-\d{7}$/, message: 'Invalid format. Use: YYYY-####### (e.g., 2024-1234567)' },
-        sec_no: { pattern: /^(CS|PN)\d{4}-\d{5}$/, message: 'Invalid format. Use: CS####-##### or PN####-##### (e.g., CS2024-12345)' },
+        sec_no: { pattern: /^[a-zA-Z0-9-]{3,30}$/, message: 'Invalid SEC. Use 3-30 letters, numbers or dashes (e.g., CS2024-12345)' },
         cda_no: { pattern: /^[a-zA-Z0-9-]{3,30}$/, message: 'Invalid CDA. Use 3-30 letters, numbers or dashes (e.g., 9520-16012345)' },
         dti_registration_expiry_date: { pattern: /^(0[1-9]|1[0-2])\/(0[1-9]|[12]\d|3[01])\/\d{4}$/, message: 'Use format MM/DD/YYYY' },
         area: { pattern: /^\d+(\.\d+)?$/, message: 'Numbers only' },
@@ -1211,6 +1211,15 @@
 
             // Auto-fix SEC format (CS####-##### or PN####-#####)
             if (row.sec_no) {
+                // Zero-pad plain numeric SEC numbers: CS4859-570 -> CS4859-00570
+                const secMatch = row.sec_no.trim().toUpperCase().match(/^(CS|PN)(\d{1,4})-?(\d{1,5})$/);
+                if (secMatch) {
+                    const padded = secMatch[1] + secMatch[2].padStart(4, '0') + '-' + secMatch[3].padStart(5, '0');
+                    if (padded !== row.sec_no) {
+                        row.sec_no = padded;
+                        fixCount++;
+                    }
+                }
                 let sec = row.sec_no.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
                 
                 // Determine correct prefix from business type
