@@ -454,6 +454,18 @@
     // Global state
     let csvData = [];
     let headers = [];
+
+    // Canonical columns: must match the CSV that index.html generates (same names, same order)
+    const INDEX_COLUMNS = [
+        'bin', 'business_name', 'trade_name', 'business_type', 'dti_no', 'dti_registration_expiry_date', 'sec_no', 'cda_no',
+        'tin_no', 'email_address', 'cellphone_no', 'telephone_no', 'incharge_first_name',
+        'incharge_middle_name', 'incharge_last_name', 'incharge_extension_name', 'incharge_sex',
+        'incharge_country_of_citizenship', 'incharge_street', 'incharge_barangay',
+        'incharge_municipality', 'incharge_province', 'office_street', 'office_barangay_code',
+        'location_owned', 'tdn_no', 'pin_no', 'lessor_name', 'monthly_rental', 'floor_area', 'area',
+        'no_of_male_employees', 'no_of_female_employees', 'no_of_employees_residing_within_the_area',
+        'no_of_van', 'no_of_truck', 'no_of_motorcycle', 'activity_type'
+    ];
     let currentFilter = 'all';
     let sortColumn = null;
     let sortAscending = true;
@@ -645,20 +657,36 @@
             return;
         }
 
-        // Parse headers
-        headers = parseCSVLine(lines[0]);
+        // Parse headers and map them onto the index.html columns (case/space-insensitive)
+        const fileHeaders = parseCSVLine(lines[0]).map(h => h.replace(/^\uFEFF/, '').trim());
+        const colIndex = {};   // canonical column -> position in the uploaded file
+        const extraColumns = [];
+        fileHeaders.forEach((h, idx) => {
+            const canon = INDEX_COLUMNS.find(c => c === h.toLowerCase().replace(/\s+/g, '_'));
+            if (canon && !(canon in colIndex)) colIndex[canon] = idx;
+            else if (h) extraColumns.push(h);
+        });
+        const missingColumns = INDEX_COLUMNS.filter(c => !(c in colIndex));
+        headers = [...INDEX_COLUMNS];
 
-        // Parse data rows
+        // Parse data rows (always the index.html columns, in index.html order)
         csvData = [];
         for (let i = 1; i < lines.length; i++) {
             const values = parseCSVLine(lines[i]);
             const row = {};
-            headers.forEach((header, idx) => {
-                row[header] = values[idx] || '';
+            headers.forEach(header => {
+                row[header] = (header in colIndex ? values[colIndex[header]] : '') || '';
             });
             row._rowIndex = i;
             row._errors = validateRow(row);
             csvData.push(row);
+        }
+
+        if (missingColumns.length || extraColumns.length) {
+            let note = 'Column check against index.html:';
+            if (missingColumns.length) note += `\n\n• Missing (added as empty): ${missingColumns.join(', ')}`;
+            if (extraColumns.length) note += `\n\n• Not in index.html (ignored, won't be exported): ${extraColumns.join(', ')}`;
+            setTimeout(() => alert(note), 0);
         }
 
         showUI();
@@ -1424,10 +1452,10 @@
 
     function loadSampleData() {
         // Sample data with intentional errors to test auto-fix
-        const sampleCSV = `bin,business_name,trade_name,business_type,dti_no,dti_registration_expiry_date,sec_no,cda_no,tin_no,email_address,cellphone_no,telephone_no,incharge_first_name,incharge_middle_name,incharge_last_name,incharge_extension_name,incharge_sex,incharge_country_of_citizenship,incharge_street,incharge_barangay,incharge_municipality,incharge_province,office_street,office_barangay_code,location_owned,tdn_no,pin_no,lessor_name,monthly_rental,area,floor_area,no_of_male_employees,no_of_female_employees,no_of_employees_residing_within_the_area,no_of_van,no_of_truck,no_of_motorcycle,activity_type,app_type
-1400101-2024-0000001,Juan's General Merchandise,,SOLE PROPRIETORSHIP,20241234567,12/31/2029,CS2024-99999,,123-456-789-12345,juan@example.com,639123456789,028-123-4567,Juan,,Dela Cruz,JR,M,Philippines,123 Rizal St,Agtangao,Bangued,Abra,123 Elm Street,1400101001,1,12-345-67890,,Maria Santos,15000,100,100,3,2,2,1,2,1,Main Office,N
-1400101-2024-0000002,Sample Store,Trade Name,corporation,2024-9999999,,,,bad-email,091234567890,,Maria,,Santos,,female,Philippines,,Brgy. San Antonio,Quezon City,Metro Manila,,1400101002,0,12-345-67890,,Pedro Reyes,20000,45,60,5,3,2,1,0,1,Branch Office,renewal
-1400101-2024-0000003,Test Business,,,partnership,,,952016012345,,test@test.com,123456789012,,Pedro,,,,M,Philippines,,Brgy. Test,Test City,Test Province,,1400101003,1,,,,,,,,,,,,Warehouse,q`;
+        const sampleCSV = `bin,business_name,trade_name,business_type,dti_no,dti_registration_expiry_date,sec_no,cda_no,tin_no,email_address,cellphone_no,telephone_no,incharge_first_name,incharge_middle_name,incharge_last_name,incharge_extension_name,incharge_sex,incharge_country_of_citizenship,incharge_street,incharge_barangay,incharge_municipality,incharge_province,office_street,office_barangay_code,location_owned,tdn_no,pin_no,lessor_name,monthly_rental,area,floor_area,no_of_male_employees,no_of_female_employees,no_of_employees_residing_within_the_area,no_of_van,no_of_truck,no_of_motorcycle,activity_type
+1400101-2024-0000001,Juan's General Merchandise,,SOLE PROPRIETORSHIP,20241234567,12/31/2029,CS2024-99999,,123-456-789-12345,juan@example.com,639123456789,028-123-4567,Juan,,Dela Cruz,JR,M,Philippines,123 Rizal St,Agtangao,Bangued,Abra,123 Elm Street,1400101001,1,12-345-67890,,Maria Santos,15000,100,100,3,2,2,1,2,1,Main Office
+1400101-2024-0000002,Sample Store,Trade Name,corporation,2024-9999999,,,,bad-email,091234567890,,Maria,,Santos,,female,Philippines,,Brgy. San Antonio,Quezon City,Metro Manila,,1400101002,0,12-345-67890,,Pedro Reyes,20000,45,60,5,3,2,1,0,1,Branch Office
+1400101-2024-0000003,Test Business,,,partnership,,,952016012345,,test@test.com,123456789012,,Pedro,,,,M,Philippines,,Brgy. Test,Test City,Test Province,,1400101003,1,,,,,,,,,,,,Warehouse`;
 
         parseCSV(sampleCSV);
     }
