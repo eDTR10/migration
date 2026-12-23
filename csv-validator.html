@@ -1069,6 +1069,44 @@
         return s;
     }
 
+    // Zero-pads each dash-separated segment to its required length.
+    // e.g. "8150-019" with [4,7] -> "8150-0000019"; "000-000-000-000" with [3,3,3,5] -> "000-000-000-00000".
+    // Without dashes, the digits are split by the segment lengths (last segment is left-padded).
+    // If fillMissing is true, missing trailing segments become all zeros (e.g. TIN branch code).
+    // Returns null when the value can't be fixed safely.
+    function padSegments(value, lengths, fillMissing) {
+        const raw = String(value).trim();
+        let parts;
+        if (/[^0-9]/.test(raw)) {
+            parts = raw.split(/[^0-9]+/).filter(p => p !== '');
+        } else {
+            const first = lengths.slice(0, -1).reduce((a, b) => a + b, 0);
+            if (raw.length <= first) {
+                parts = fillMissing ? [] : null;
+                if (!parts) return null;
+                // digits only cover the leading segments; split them by length
+                parts = [];
+                let i = 0;
+                for (const len of lengths) {
+                    if (i >= raw.length) break;
+                    parts.push(raw.slice(i, i + len));
+                    i += len;
+                }
+            } else {
+                parts = [];
+                let i = 0;
+                lengths.slice(0, -1).forEach(len => { parts.push(raw.slice(i, i + len)); i += len; });
+                parts.push(raw.slice(i));
+            }
+        }
+        if (!parts || parts.length === 0 || parts.length > lengths.length) return null;
+        if (parts.length < lengths.length && !fillMissing) return null;
+        if (fillMissing && parts.length < 3 && lengths.length === 4) return null;
+        if (parts.some((p, i) => p.length > lengths[i])) return null;
+        const out = lengths.map((len, i) => (parts[i] !== undefined ? parts[i] : '').padStart(len, '0'));
+        return out.join('-');
+    }
+
     function fixAllErrors() {
         let fixCount = 0;
 
@@ -1100,35 +1138,21 @@
                 }
             }
 
-            // Auto-fix TIN format (add dashes if missing)
+            // Auto-fix TIN format (000-000-000-00000): zero-pad each segment
             if (row.tin_no) {
-                let tin = row.tin_no.replace(/\D/g, '');
-                if (tin.length === 12) {
-                    const newTin = tin.slice(0, 3) + '-' + tin.slice(3, 6) + '-' + tin.slice(6, 9) + '-' + tin.slice(9);
-                    if (newTin !== row.tin_no) {
-                        row.tin_no = newTin;
-                        fixCount++;
-                    }
+                const newTin = padSegments(row.tin_no, [3, 3, 3, 5], true);
+                if (newTin && newTin !== row.tin_no) {
+                    row.tin_no = newTin;
+                    fixCount++;
                 }
             }
 
-            // Auto-fix DTI format (YYYY-#######)
+            // Auto-fix DTI format (YYYY-#######): zero-pad each segment
             if (row.dti_no) {
-                let dti = row.dti_no.replace(/[^0-9]/g, '');
-                if (dti.length === 11 && /^\d{4}/.test(dti)) {
-                    // YYYY####### -> YYYY-#######
-                    const newDti = dti.slice(0, 4) + '-' + dti.slice(4);
-                    if (newDti !== row.dti_no) {
-                        row.dti_no = newDti;
-                        fixCount++;
-                    }
-                } else if (dti.length === 10 && /^\d{4}/.test(dti)) {
-                    // Try YYYY-###### (missing one digit) - add leading zero
-                    const newDti = dti.slice(0, 4) + '-0' + dti.slice(4);
-                    if (newDti !== row.dti_no) {
-                        row.dti_no = newDti;
-                        fixCount++;
-                    }
+                const newDti = padSegments(row.dti_no, [4, 7], false);
+                if (newDti && newDti !== row.dti_no) {
+                    row.dti_no = newDti;
+                    fixCount++;
                 }
             }
 
