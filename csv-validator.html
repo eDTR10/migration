@@ -112,6 +112,17 @@
         .stat-total { background: #e0e7ff; color: #3730a3; }
         .stat-valid { background: #d1fae5; color: #065f46; }
         .stat-errors { background: #fee2e2; color: #991b1b; }
+        .error-summary {
+            display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+            padding: 8px 20px; background: #fff7f7; border-bottom: 1px solid #fecaca;
+            font-size: 12px; color: #991b1b;
+        }
+        .error-chip {
+            background: #fee2e2; color: #991b1b; border: 1px solid #fecaca;
+            border-radius: 20px; padding: 3px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
+        }
+        .error-chip:hover { background: #fecaca; }
+        .error-chip b { margin-left: 4px; }
         .filter-bar {
             display: flex;
             gap: 10px;
@@ -396,6 +407,8 @@
             </div>
         </div>
 
+        <div class="error-summary hidden" id="errorSummary"></div>
+
         <div class="filter-bar hidden" id="filterBar">
             <button class="filter-btn active" data-filter="all" onclick="setFilter('all')">All</button>
             <button class="filter-btn" data-filter="valid" onclick="setFilter('valid')">✓ Valid</button>
@@ -566,7 +579,7 @@
         tin_no: { pattern: /^\d{3}-\d{3}-\d{3}-\d{5}$/, message: 'Invalid format. Use: 000-000-000-00000' },
         dti_no: { pattern: /^\d{4}-\d{7}$/, message: 'Invalid format. Use: YYYY-####### (e.g., 2024-1234567)' },
         sec_no: { pattern: /^(CS|PN)\d{4}-\d{5}$/, message: 'Invalid format. Use: CS####-##### or PN####-##### (e.g., CS2024-12345)' },
-        cda_no: { pattern: /^\d{4}-\d{8}$/, message: 'Invalid format. Use: ####-######## (e.g., 9520-16012345)' },
+        cda_no: { pattern: /^[a-zA-Z0-9-]{3,30}$/, message: 'Invalid CDA. Use 3-30 letters, numbers or dashes (e.g., 9520-16012345)' },
         dti_registration_expiry_date: { pattern: /^(0[1-9]|1[0-2])\/(0[1-9]|[12]\d|3[01])\/\d{4}$/, message: 'Use format MM/DD/YYYY' },
         area: { pattern: /^\d+(\.\d+)?$/, message: 'Numbers only' },
         floor_area: { pattern: /^\d+(\.\d+)?$/, message: 'Numbers only' },
@@ -862,12 +875,51 @@
         document.getElementById('statTotal').textContent = total;
         document.getElementById('statValid').textContent = validCount;
         document.getElementById('statErrors').textContent = errorCount;
+        renderErrorSummary();
         
         // Update warnings stat if element exists
         const warningsStat = document.getElementById('statWarnings');
         if (warningsStat) {
             warningsStat.textContent = warningCount;
         }
+    }
+
+    // Remaining errors grouped by column: [{field, count, message}], most frequent first
+    function getErrorBreakdown() {
+        const map = {};
+        csvData.forEach((row, i) => {
+            Object.entries(row._errors || {}).forEach(([field, msg]) => {
+                if (!map[field]) map[field] = { field, count: 0, message: msg, rows: [] };
+                map[field].count++;
+                map[field].rows.push(i + 1);
+            });
+        });
+        return Object.values(map).sort((a, b) => b.count - a.count);
+    }
+
+    function renderErrorSummary() {
+        const el = document.getElementById('errorSummary');
+        const list = getErrorBreakdown();
+        if (list.length === 0) {
+            el.classList.add('hidden');
+            el.innerHTML = '';
+            return;
+        }
+        el.classList.remove('hidden');
+        el.innerHTML = '<span>Errors by column (click to jump):</span>' + list.map(e =>
+            `<button class="error-chip" title="${escapeAttr(e.message + ' | Row ' + e.rows.slice(0, 15).join(', ') + (e.rows.length > 15 ? ', ...' : ''))}" onclick="jumpToColumn('${e.field}')">${e.field.toUpperCase()}<b>${e.count}</b></button>`
+        ).join('');
+    }
+
+    function escapeAttr(str) {
+        return String(str).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    }
+
+    function jumpToColumn(field) {
+        setFilter('errors');
+        const idx = headers.indexOf(field);
+        const th = document.querySelectorAll('#tableHead th')[idx + 2];
+        if (th) th.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
 
     function setFilter(filter) {
@@ -1149,7 +1201,8 @@
 
             // Auto-fix DTI format (YYYY-#######): zero-pad each segment
             if (row.dti_no) {
-                const newDti = padSegments(row.dti_no, [4, 7], false);
+                // Placeholder zeros like "000" -> "0000-0000000" (same as the existing placeholder rows)
+                const newDti = /^[0\-\s]+$/.test(row.dti_no) ? '0000-0000000' : padSegments(row.dti_no, [4, 7], false);
                 if (newDti && newDti !== row.dti_no) {
                     row.dti_no = newDti;
                     fixCount++;
@@ -1189,15 +1242,19 @@
                 }
             }
 
-            // Auto-fix CDA format (####-########)
+            // Auto-fix empty floor_area: used area can't exceed floor area, so default floor area to the used area
+            if ((!row.floor_area || row.floor_area.trim() === '') && row.area && /^\d+(\.\d+)?$/.test(row.area.trim())) {
+                row.floor_area = row.area.trim();
+                fixCount++;
+            }
+
+            // Auto-fix CDA format (####-########): zero-pad when it is a plain number like 2009-0187.
+            // Validation itself follows index.html (3-30 letters/digits/dashes), so anything else is left as typed.
             if (row.cda_no) {
-                let cda = row.cda_no.replace(/[^0-9]/g, '');
-                if (cda.length === 12) {
-                    const newCda = cda.slice(0, 4) + '-' + cda.slice(4, 12);
-                    if (newCda !== row.cda_no) {
-                        row.cda_no = newCda;
-                        fixCount++;
-                    }
+                const newCda = padSegments(row.cda_no, [4, 8], false);
+                if (newCda && newCda !== row.cda_no) {
+                    row.cda_no = newCda;
+                    fixCount++;
                 }
             }
 
@@ -1329,7 +1386,15 @@
 
         renderTable();
         updateStats();
-        alert(`Auto-fixed ${fixCount} formatting issues. Check remaining errors in the table.`);
+        const left = getErrorBreakdown();
+        let msg = `Auto-fixed ${fixCount} formatting issues.`;
+        if (left.length) {
+            msg += `\n\nRemaining errors (need manual input):\n` +
+                left.map(e => `• ${e.field}: ${e.count} row(s) - ${e.message}` + (e.count <= 10 ? ` (row ${e.rows.join(', ')})` : '')).join('\n');
+        } else {
+            msg += '\n\nNo errors remaining.';
+        }
+        alert(msg);
     }
 
     function clearData() {
@@ -1339,6 +1404,7 @@
             headers = [];
             document.getElementById('uploadSection').classList.remove('hidden');
             document.getElementById('statsBar').classList.add('hidden');
+            document.getElementById('errorSummary').classList.add('hidden');
             document.getElementById('filterBar').classList.add('hidden');
             document.getElementById('emptyState').classList.remove('hidden');
             document.getElementById('csvTable').classList.add('hidden');
